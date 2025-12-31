@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Crypto Global Market</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+    <style>
+        body { background: #0b0e11; color: #e0e0e0; font-family: sans-serif; text-align: center; margin: 0; padding: 0; }
+        #top-timer { background: #f1c40f; color: #000; padding: 12px; font-weight: bold; position: sticky; top: 0; z-index: 100; }
+        .container { padding: 15px; max-width: 500px; margin: auto; }
+        .card { background: #1e2329; padding: 15px; border-radius: 15px; margin-bottom: 15px; border: 1px solid #333; }
+        .price { font-size: 24px; font-weight: bold; margin: 5px 0; }
+        .up { color: #0ecb81; } .down { color: #f6465d; }
+        .trade-group { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+        input, select { background: #2b3139; border: 1px solid #474d57; color: white; padding: 10px; border-radius: 8px; font-size: 14px; }
+        button { padding: 10px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; }
+        .btn-buy { background: #0ecb81; color: #fff; flex: 1; }
+        .btn-sell { background: #f6465d; color: #fff; flex: 1; }
+        .btn-main { background: #f1c40f; color: #000; width: 100%; margin-top: 10px; }
+        #adm-panel { display: none; background: #2c0b0e; border: 1px solid #f6465d; }
+        .market-list { text-align: left; }
+    </style>
+</head>
+<body>
+
+    <div id="auth" class="container" style="margin-top: 50px;">
+        <div class="card">
+            <h2>Вхід на Біржу</h2>
+            <input type="text" id="u" placeholder="Логін" style="width:90%">
+            <input type="password" id="p" placeholder="Пароль" style="width:90%">
+            <button onclick="login()" class="btn-main">УВІЙТИ</button>
+        </div>
+    </div>
+
+    <div id="game" style="display:none;">
+        <div id="top-timer">РИНОК ОНОВИТЬСЯ ЧЕРЕЗ: <span id="t-val">60</span> СЕК</div>
+
+        <div class="container">
+            <div class="card">
+                <p>Баланс: <b id="bal" style="color:#f1c40f; font-size: 20px;">0</b> $</p>
+                <button id="create-btn" class="btn-main" style="background:#9b59b6; color:white;" onclick="createCoin()">✨ ЗАПУСТИТИ СВОЮ МОНЕТУ (3,000$)</button>
+            </div>
+
+            <h3 style="text-align: left; padding-left: 10px;">📉 Торгові пари</h3>
+            <div id="market-container">
+                </div>
+
+            <div id="adm-panel" class="card">
+                <h3>⚙️ АДМІНКА (Keva39)</h3>
+                <select id="adm-coin-select"></select>
+                <input type="number" id="adm-new-price" placeholder="Нова ціна" style="width: 85%; margin-top:10px;">
+                <button class="btn-main" onclick="setPrice()">ВСТАНОВИТИ КУРС</button>
+            </div>
+
+            <div class="card"><h3>🏆 ТОП БАГАТІЇВ</h3><div id="list"></div></div>
+        </div>
+    </div>
+
+    <script>
+        const config = { databaseURL: "https://yjyjyioi-yu-default-rtdb.firebaseio.com/" };
+        firebase.initializeApp(config);
+        const db = firebase.database();
+
+        let user = "", timeLeft = 60;
+        let prices = {}; // Тут зберігаємо поточні ціни всіх монет
+
+        function login() {
+            user = document.getElementById('u').value.trim();
+            let pass = document.getElementById('p').value.trim();
+            if(!user) return;
+            db.ref('users/'+user).once('value', s => {
+                if(s.exists() && s.val().pass !== pass) return alert("Пароль невірний!");
+                if(!s.exists()) db.ref('users/'+user).set({pass:pass, bal:5000, wallet: {}});
+                document.getElementById('auth').style.display='none';
+                document.getElementById('game').style.display='block';
+                if(user === "Keva39") document.getElementById('adm-panel').style.display='block';
+                start();
+            });
+        }
+
+        function start() {
+            // 1. Отримання цін
+            db.ref('market').on('value', s => {
+                const newPrices = s.val() || { "BTC": 50000 };
+                prices = newPrices;
+                renderMarket();
+                updateAdminSelect();
+            });
+
+            // 2. Таймер
+            setInterval(() => {
+                timeLeft--;
+                document.getElementById('t-val').innerText = timeLeft;
+                if(timeLeft <= 0) {
+                    timeLeft = 60;
+                    if(user === "Keva39") {
+                        let updates = {};
+                        for (let coin in prices) {
+                            let change = (Math.random() * 0.1 - 0.05); // +/- 5%
+                            updates[coin] = Math.max(1, Math.floor(prices[coin] * (1 + change)));
+                        }
+                        db.ref('market').update(updates);
+                    }
+                }
+            }, 1000);
+
+            // 3. Дані юзера
+            db.ref('users/'+user).on('value', s => {
+                let d = s.val();
+                document.getElementById('bal').innerText = Math.floor(d.bal).toLocaleString();
+                if(d.myCoin) document.getElementById('create-btn').style.display = 'none';
+                renderMarket(); // Перемальовуємо, щоб оновити кількість монет у гаманці
+            });
+
+            // 4. Рейтинг
+            db.ref('users').orderByChild('bal').limitToLast(10).on('value', s => {
+                let h = "";
+                s.forEach(c => { h = `<div class="leader-item" style="display:flex; justify-content:space-between; padding:5px; border-bottom:1px solid #333;"><span>${c.key}</span><b>${Math.floor(c.val().bal)}$</b></div>` + h; });
+                document.getElementById('list').innerHTML = h;
+            });
+        }
+
+        function renderMarket() {
+            let container = document.getElementById('market-container');
+            container.innerHTML = "";
+            
+            db.ref('users/'+user+'/wallet').once('value', walletSnap => {
+                const wallet = walletSnap.val() || {};
+                
+                for (let coin in prices) {
+                    let price = prices[coin];
+                    let count = wallet[coin] || 0;
+                    
+                    let card = document.createElement('div');
+                    card.className = "card";
+                    card.innerHTML = `
+                        <div class="price">${coin}: <span>${price.toLocaleString()}</span>$</div>
+                        <p>У вас: <b>${count}</b> ${coin}</p>
+                        <div class="trade-group">
+                            <input type="number" id="amt-${coin}" placeholder="Кількість">
+                            <div style="display:flex; gap:5px;">
+                                <button class="btn-buy" onclick="trade('${coin}', 'buy')">КУПИТИ</button>
+                                <button class="btn-sell" onclick="trade('${coin}', 'sell')">ПРОДАТИ</button>
+                            </div>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                }
+            });
+        }
+
+        function trade(coin, act) {
+            let amt = parseInt(document.getElementById('amt-'+coin).value);
+            if(!amt || amt <= 0) return alert("Введіть суму");
+            let price = prices[coin];
+
+            db.ref('users/'+user).transaction(u => {
+                if(u) {
+                    if(!u.wallet) u.wallet = {};
+                    if(act === 'buy' && u.bal >= price * amt) {
+                        u.bal -= price * amt;
+                        u.wallet[coin] = (u.wallet[coin] || 0) + amt;
+                    } else if(act === 'sell' && (u.wallet[coin] || 0) >= amt) {
+                        u.bal += price * amt;
+                        u.wallet[coin] -= amt;
+                    } else { alert("Недостатньо грошей або монет!"); return; }
+                }
+                return u;
+            });
+            document.getElementById('amt-'+coin).value = "";
+        }
+
+        function createCoin() {
+            let n = prompt("Назва вашої монети (3-4 літери):").toUpperCase();
+            if(n && n.length >= 2) {
+                db.ref('users/'+user).transaction(u => {
+                    if(u && u.bal >= 3000) {
+                        u.bal -= 3000;
+                        u.myCoin = n;
+                        db.ref('market/'+n).set(100); // Початкова ціна 100$
+                    } else { alert("Потрібно 3,000$!"); }
+                    return u;
+                });
+            }
+        }
+
+        function updateAdminSelect() {
+            let select = document.getElementById('adm-coin-select');
+            if(!select) return;
+            select.innerHTML = "";
+            for (let coin in prices) {
+                let opt = document.createElement('option');
+                opt.value = coin; opt.text = coin;
+                select.add(opt);
+            }
+        }
+
+        function setPrice() {
+            let coin = document.getElementById('adm-coin-select').value;
+            let val = parseInt(document.getElementById('adm-new-price').value);
+            if(val > 0) db.ref('market/'+coin).set(val);
+        }
+    </script>
+</body>
+</html>
